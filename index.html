@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Social Credit – Admin Panel</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Bungee+Outline&family=Varela+Round&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+<style>
+  body{
+    background:#b30000;
+    color:#ffd700;
+    font-family:"Varela Round";
+    margin:0;
+    padding:20px;
+  }
+  #title{
+    font-family:"Bungee Outline";
+    font-size:40px;
+    text-align:center;
+    margin-bottom:20px;
+  }
+  #login_box, #admin_box{
+    max-width:900px;
+    margin:0 auto;
+    background:#8b0000;
+    padding:15px;
+    border:2px solid #ffd700;
+  }
+  input, button, select, textarea{
+    font-family:"Varela Round";
+    margin:5px 0;
+  }
+  input, select, textarea{
+    width:100%;
+    padding:8px;
+    border:none;
+    border-bottom:2px dashed #ffd700;
+    background:transparent;
+    color:#ffd700;
+  }
+  button{
+    padding:8px 12px;
+    background:#ffd700;
+    color:#b30000;
+    font-weight:bold;
+    border:none;
+    cursor:pointer;
+    margin-right:5px;
+    margin-top:5px;
+  }
+  #rooms_list button{
+    margin:3px 3px 3px 0;
+  }
+  #messages{
+    max-height:400px;
+    overflow-y:auto;
+    margin-top:10px;
+    border-top:1px solid #ffd700;
+    padding-top:10px;
+  }
+  .msg{
+    border-bottom:1px solid #ffd700;
+    padding:6px 0;
+  }
+  .msg-header{
+    font-weight:bold;
+  }
+  .msg-controls button{
+    font-size:12px;
+    padding:4px 6px;
+  }
+  .label{
+    font-weight:bold;
+    margin-top:10px;
+    display:block;
+  }
+</style>
+</head>
+<body>
+
+<div id="title">Social Credit. – Admin</div>
+
+<div id="login_box">
+  <span class="label">Admin password</span>
+  <input type="password" id="admin_pass" placeholder="Enter admin password">
+  <button id="login_btn">Login</button>
+  <div id="login_status"></div>
+</div>
+
+<div id="admin_box" style="display:none;">
+  <div>
+    <span class="label">Rooms</span>
+    <div id="rooms_list"></div>
+    <button id="refresh_rooms">Refresh rooms</button>
+  </div>
+
+  <div style="margin-top:15px;">
+    <span class="label">Selected room</span>
+    <div id="current_room">None</div>
+  </div>
+
+  <div id="messages"></div>
+
+  <div style="margin-top:15px;">
+    <span class="label">Danger zone</span>
+    <button id="delete_room_btn">Delete current room</button>
+  </div>
+</div>
+
+<script>
+  // --- CONFIG ---
+  const ADMIN_PASSWORD = "adminqwertyuiopasdfghjklzxcvbnm";
+
+  var firebaseConfig = {
+    apiKey: "AIzaSyB5Ok9DqaliIqSTM0EZmXFJSZWWOjCX0aU",
+    authDomain: "socialredit.firebaseapp.com",
+    databaseURL: "https://socialredit-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "socialredit",
+    storageBucket: "socialredit.appspot.com",
+    appId: "1:664078097505:web:f9a4e3211f581d37441e20"
+  };
+  firebase.initializeApp(firebaseConfig);
+  var db = firebase.database();
+
+  const loginBox = document.getElementById("login_box");
+  const adminBox = document.getElementById("admin_box");
+  const loginBtn = document.getElementById("login_btn");
+  const loginStatus = document.getElementById("login_status");
+  const roomsList = document.getElementById("rooms_list");
+  const refreshRoomsBtn = document.getElementById("refresh_rooms");
+  const messagesDiv = document.getElementById("messages");
+  const currentRoomDiv = document.getElementById("current_room");
+  const deleteRoomBtn = document.getElementById("delete_room_btn");
+
+  let currentRoom = null;
+  let currentMessagesListener = null;
+
+  // --- LOGIN ---
+  loginBtn.onclick = function(){
+    const pass = document.getElementById("admin_pass").value;
+    if(pass === ADMIN_PASSWORD){
+      loginStatus.textContent = "Access granted.";
+      loginBox.style.display = "none";
+      adminBox.style.display = "block";
+      loadRooms();
+    } else {
+      loginStatus.textContent = "Wrong password.";
+    }
+  };
+
+  // --- ROOMS ---
+  function loadRooms(){
+    roomsList.innerHTML = "Loading rooms...";
+    db.ref("rooms").once("value", snap => {
+      roomsList.innerHTML = "";
+      if(!snap.exists()){
+        roomsList.textContent = "No rooms found.";
+        return;
+      }
+      Object.keys(snap.val()).forEach(roomName => {
+        const btn = document.createElement("button");
+        btn.textContent = roomName;
+        btn.onclick = () => selectRoom(roomName);
+        roomsList.appendChild(btn);
+      });
+    });
+  }
+
+  refreshRoomsBtn.onclick = loadRooms;
+
+  function selectRoom(roomName){
+    currentRoom = roomName;
+    currentRoomDiv.textContent = roomName;
+    messagesDiv.innerHTML = "Loading messages...";
+
+    if(currentMessagesListener){
+      currentMessagesListener.off();
+    }
+
+    const ref = db.ref("rooms/"+roomName+"/chats").orderByChild("time");
+    currentMessagesListener = ref;
+    ref.on("value", snap => {
+      messagesDiv.innerHTML = "";
+      if(!snap.exists()){
+        messagesDiv.textContent = "No messages in this room.";
+        return;
+      }
+      snap.forEach(child => {
+        const key = child.key;
+        const d = child.val();
+        renderMessage(roomName, key, d);
+      });
+    });
+  }
+
+  // --- RENDER MESSAGE + CONTROLS ---
+  function renderMessage(roomName, key, d){
+    const wrap = document.createElement("div");
+    wrap.className = "msg";
+
+    const header = document.createElement("div");
+    header.className = "msg-header";
+    header.textContent = (d.name || "Unknown") + " – " + (new Date(d.time || 0)).toLocaleString();
+    wrap.appendChild(header);
+
+    const body = document.createElement("div");
+    body.textContent = d.message || "";
+    wrap.appendChild(body);
+
+    const controls = document.createElement("div");
+    controls.className = "msg-controls";
+
+    // Delete message
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "Delete msg";
+    delBtn.onclick = () => {
+      if(confirm("Delete this message?")){
+        db.ref("rooms/"+roomName+"/chats/"+key).remove();
+      }
+    };
+    controls.appendChild(delBtn);
+
+    // Edit message
+    const editBtn = document.createElement("button");
+    editBtn.textContent = "Edit msg";
+    editBtn.onclick = () => {
+      const newMsg = prompt("New message text:", d.message || "");
+      if(newMsg !== null){
+        db.ref("rooms/"+roomName+"/chats/"+key+"/message").set(newMsg);
+      }
+    };
+    controls.appendChild(editBtn);
+
+    // Change name (for this message)
+    const nameBtn = document.createElement("button");
+    nameBtn.textContent = "Change name";
+    nameBtn.onclick = () => {
+      const newName = prompt("New name for this message:", d.name || "");
+      if(newName !== null && newName.trim() !== ""){
+        db.ref("rooms/"+roomName+"/chats/"+key+"/name").set(newName.trim());
+      }
+    };
+    controls.appendChild(nameBtn);
+
+    // Change score
+    const scoreBtn = document.createElement("button");
+    scoreBtn.textContent = "Set score";
+    scoreBtn.onclick = () => {
+      const target = d.name;
+      if(!target){
+        alert("No name on this message.");
+        return;
+      }
+      const newScoreStr = prompt("Set new score for "+target+":");
+      if(newScoreStr === null) return;
+      const newScore = parseInt(newScoreStr,10);
+      if(isNaN(newScore)){
+        alert("Not a number.");
+        return;
+      }
+      db.ref("scores/"+target+"/score").set(newScore);
+    };
+    controls.appendChild(scoreBtn);
+
+    wrap.appendChild(controls);
+    messagesDiv.appendChild(wrap);
+  }
+
+  // --- DELETE ROOM ---
+  deleteRoomBtn.onclick = () => {
+    if(!currentRoom){
+      alert("No room selected.");
+      return;
+    }
+    if(confirm("Delete entire room '"+currentRoom+"' and all its messages?")){
+      db.ref("rooms/"+currentRoom).remove();
+      currentRoom = null;
+      currentRoomDiv.textContent = "None";
+      messagesDiv.innerHTML = "";
+      loadRooms();
+    }
+  };
+</script>
+
+</body>
+</html>
