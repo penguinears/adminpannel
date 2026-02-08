@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Social Credit – Admin Panel</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Bungee+Outline&family=Varela+Round&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+<style>
+  body{
+    background:#b30000;
+    color:#ffd700;
+    font-family:"Varela Round";
+    margin:0;
+    padding:20px;
+  }
+  #title{
+    font-family:"Bungee Outline";
+    font-size:40px;
+    text-align:center;
+    margin-bottom:20px;
+  }
+  #login_box, #admin_box{
+    max-width:1100px;
+    margin:0 auto;
+    background:#8b0000;
+    padding:15px;
+    border:2px solid #ffd700;
+  }
+  input, button, select, textarea{
+    font-family:"Varela Round";
+    margin:5px 0;
+  }
+  input, select, textarea{
+    width:100%;
+    padding:8px;
+    border:none;
+    border-bottom:2px dashed #ffd700;
+    background:transparent;
+    color:#ffd700;
+  }
+  button{
+    padding:8px 12px;
+    background:#ffd700;
+    color:#b30000;
+    font-weight:bold;
+    border:none;
+    cursor:pointer;
+    margin-right:5px;
+    margin-top:5px;
+  }
+  .label{
+    font-weight:bold;
+    margin-top:10px;
+    display:block;
+  }
+  #layout{
+    display:flex;
+    gap:15px;
+    margin-top:10px;
+    flex-wrap:wrap;
+  }
+  #left_col, #right_col{
+    flex:1 1 320px;
+    min-width:320px;
+  }
+  #rooms_list{
+    border:1px solid #ffd700;
+    padding:8px;
+    min-height:60px;
+  }
+  .room-item{
+    padding:6px 8px;
+    margin-bottom:4px;
+    border:1px solid #ffd700;
+    cursor:move;
+    background:#b30000;
+  }
+  .room-item.dragging{
+    opacity:0.5;
+  }
+  #messages{
+    max-height:420px;
+    overflow-y:auto;
+    margin-top:10px;
+    border-top:1px solid #ffd700;
+    padding-top:10px;
+  }
+  .msg{
+    border-bottom:1px solid #ffd700;
+    padding:6px 0;
+  }
+  .msg-header{
+    font-weight:bold;
+    display:flex;
+    justify-content:space-between;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+  .msg-controls button{
+    font-size:11px;
+    padding:3px 5px;
+    margin-top:3px;
+  }
+  #presence_list, #logs_list, #deleted_list{
+    max-height:200px;
+    overflow-y:auto;
+    border:1px solid #ffd700;
+    padding:6px;
+    font-size:14px;
+  }
+  textarea{
+    resize:vertical;
+  }
+</style>
+</head>
+<body>
+
+<div id="title">Social Credit. – Admin</div>
+
+<div id="login_box">
+  <span class="label">Admin password</span>
+  <input type="password" id="admin_pass" placeholder="Enter admin password">
+  <button id="login_btn">Login</button>
+  <div id="login_status"></div>
+</div>
+
+<div id="admin_box" style="display:none;">
+  <div id="layout">
+    <div id="left_col">
+      <span class="label">Rooms (drag to reorder)</span>
+      <div id="rooms_list"></div>
+      <button id="refresh_rooms">Refresh rooms</button>
+      <button id="save_order">Save order</button>
+
+      <span class="label">Selected room</span>
+      <div id="current_room">None</div>
+      <button id="lock_room_btn">Lock / Unlock room</button>
+      <button id="delete_room_btn">Delete current room</button>
+
+      <span class="label">Room category (optional)</span>
+      <input id="room_category_input" placeholder="e.g. Gaming, Politics">
+      <button id="save_room_category">Save category</button>
+
+      <span class="label">Admin broadcast (to all rooms)</span>
+      <textarea id="broadcast_text" rows="3" placeholder="Message to all rooms"></textarea>
+      <button id="broadcast_btn">Broadcast</button>
+
+      <span class="label">Impersonate user (for testing)</span>
+      <input id="impersonate_name" placeholder="Username to impersonate">
+      <textarea id="impersonate_message" rows="2" placeholder="Message as this user"></textarea>
+      <button id="impersonate_send">Send as user</button>
+
+      <span class="label">Live users (presence)</span>
+      <div id="presence_list"></div>
+    </div>
+
+    <div id="right_col">
+      <span class="label">Messages in selected room</span>
+      <div id="messages"></div>
+
+      <span class="label">Deleted messages (selected room)</span>
+      <button id="load_deleted_btn">Load deleted</button>
+      <div id="deleted_list"></div>
+
+      <span class="label">Admin logs (latest)</span>
+      <div id="logs_list"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // --- CONFIG ---
+  const ADMIN_PASSWORD = "adminqwertyuiopasdfghjklzxcvbnm";
+
+  var firebaseConfig = {
+    apiKey: "AIzaSyB5Ok9DqaliIqSTM0EZmXFJSZWWOjCX0aU",
+    authDomain: "socialredit.firebaseapp.com",
+    databaseURL: "https://socialredit-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "socialredit",
+    storageBucket: "socialredit.appspot.com",
+    appId: "1:664078097505:web:f9a4e3211f581d37441e20"
+  };
+  firebase.initializeApp(firebaseConfig);
+  var db = firebase.database();
+
+  const loginBox = document.getElementById("login_box");
+  const adminBox = document.getElementById("admin_box");
+  const loginBtn = document.getElementById("login_btn");
+  const loginStatus = document.getElementById("login_status");
+  const roomsList = document.getElementById("rooms_list");
+  const refreshRoomsBtn = document.getElementById("refresh_rooms");
+  const saveOrderBtn = document.getElementById("save_order");
+  const messagesDiv = document.getElementById("messages");
+  const currentRoomDiv = document.getElementById("current_room");
+  const deleteRoomBtn = document.getElementById("delete_room_btn");
+  const lockRoomBtn = document.getElementById("lock_room_btn");
+  const roomCategoryInput = document.getElementById("room_category_input");
+  const saveRoomCategoryBtn = document.getElementById("save_room_category");
+  const broadcastText = document.getElementById("broadcast_text");
+  const broadcastBtn = document.getElementById("broadcast_btn");
+  const impersonateName = document.getElementById("impersonate_name");
+  const impersonateMessage = document.getElementById("impersonate_message");
+  const impersonateSend = document.getElementById("impersonate_send");
+  const presenceList = document.getElementById("presence_list");
+  const logsList = document.getElementById("logs_list");
+  const loadDeletedBtn = document.getElementById("load_deleted_btn");
+  const deletedList = document.getElementById("deleted_list");
+
+  let currentRoom = null;
+  let currentMessagesListener = null;
+  let draggingEl = null;
+
+  // --- ADMIN LOG ---
+  function logAdmin(action, details){
+    const entry = {
+      action,
+      details: details || {},
+      time: Date.now()
+    };
+    db.ref("admin_logs").push(entry);
+  }
+
+  function loadLogs(){
+    logsList.innerHTML = "Loading logs...";
+    db.ref("admin_logs").orderByChild("time").limitToLast(50).once("value", snap => {
+      logsList.innerHTML = "";
+      if(!snap.exists()){
+        logsList.textContent = "No logs yet.";
+        return;
+      }
+      const arr = [];
+      snap.forEach(c => arr.push(c.val()));
+      arr.sort((a,b)=>b.time-a.time);
+      arr.forEach(l=>{
+        const div = document.createElement("div");
+        div.textContent = new Date(l.time).toLocaleString()+" – "+l.action+" – "+JSON.stringify(l.details);
+        logsList.appendChild(div);
+      });
+    });
+  }
+
+  // --- LOGIN ---
+  loginBtn.onclick = function(){
+    const pass = document.getElementById("admin_pass").value;
+    if(pass === ADMIN_PASSWORD){
+      loginStatus.textContent = "Access granted.";
+      loginBox.style.display = "none";
+      adminBox.style.display = "block";
+      loadRooms();
+      loadLogs();
+      loadPresence();
+      setInterval(loadPresence, 10000);
+      setInterval(loadLogs, 15000);
+    } else {
+      loginStatus.textContent = "Wrong password.";
+    }
+  };
+
+  // --- ROOMS + ORDER ---
+  function loadRooms(){
+    roomsList.innerHTML = "Loading rooms...";
+    Promise.all([
+      db.ref("rooms").once("value"),
+      db.ref("room_order").once("value")
+    ]).then(([roomsSnap, orderSnap])=>{
+      roomsList.innerHTML = "";
+      if(!roomsSnap.exists()){
+        roomsList.textContent = "No rooms found.";
+        return;
+      }
+      const roomsObj = roomsSnap.val();
+      let order = [];
+      if(orderSnap.exists()){
+        order = orderSnap.val();
+      } else {
+        order = Object.keys(roomsObj);
+      }
+      const seen = {};
+      order.forEach(r=>{
+        if(roomsObj[r]){
+          seen[r]=true;
+          addRoomItem(r);
+        }
+      });
+      Object.keys(roomsObj).forEach(r=>{
+        if(!seen[r]) addRoomItem(r);
+      });
+    });
+  }
+
+  function addRoomItem(roomName){
+    const div = document.createElement("div");
+    div.className = "room-item";
+    div.textContent = roomName;
+    div.draggable = true;
+
+    div.addEventListener("dragstart", e=>{
+      draggingEl = div;
+      div.classList.add("dragging");
+    });
+    div.addEventListener("dragend", e=>{
+      draggingEl = null;
+      div.classList.remove("dragging");
+    });
+    div.addEventListener("click", ()=>{
+      selectRoom(roomName);
+    });
+
+    roomsList.appendChild(div);
+  }
+
+  roomsList.addEventListener("dragover", e=>{
+    e.preventDefault();
+    const afterElement = getDragAfterElement(roomsList, e.clientY);
+    if(afterElement == null){
+      roomsList.appendChild(draggingEl);
+    } else {
+      roomsList.insertBefore(draggingEl, afterElement);
+    }
+  });
+
+  function getDragAfterElement(container, y){
+    const draggableElements = [...container.querySelectorAll(".room-item:not(.dragging)")];
+    return draggableElements.reduce((closest, child)=>{
+      const box = child.getBoundingClientRect();
+      const offset = y - box.top - box.height/2;
+      if(offset < 0 && offset > closest.offset){
+        return {offset, element:child};
+      } else {
+        return closest;
+      }
+    }, {offset:Number.NEGATIVE_INFINITY}).element;
+  }
+
+  refreshRoomsBtn.onclick = loadRooms;
+
+  saveOrderBtn.onclick = ()=>{
+    const items = roomsList.querySelectorAll(".room-item");
+    const order = [];
+    items.forEach(i=>order.push(i.textContent));
+    db.ref("room_order").set(order);
+    logAdmin("save_room_order", {order});
+    alert("Room order saved.");
+  };
+
+  // --- SELECT ROOM + MESSAGES ---
+  function selectRoom(roomName){
+    currentRoom = roomName;
+    currentRoomDiv.textContent = roomName;
+    messagesDiv.innerHTML = "Loading messages...";
+    deletedList.innerHTML = "";
+
+    if(currentMessagesListener){
+      currentMessagesListener.off();
+    }
+
+    const ref = db.ref("rooms/"+roomName+"/chats").orderByChild("time");
+    currentMessagesListener = ref;
+    ref.on("value", snap => {
+      messagesDiv.innerHTML = "";
+      if(!snap.exists()){
+        messagesDiv.textContent = "No messages in this room.";
+        return;
+      }
+      snap.forEach(child => {
+        const key = child.key;
+        const d = child.val();
+        renderMessage(roomName, key, d);
+      });
+    });
+
+    db.ref("room_categories/"+roomName).once("value", s=>{
+      roomCategoryInput.value = s.exists() ? s.val() : "";
+    });
+  }
+
+  // --- RENDER MESSAGE + CONTROLS ---
+  function renderMessage(roomName, key, d){
+    const wrap = document.createElement("div");
+    wrap.className = "msg";
+
+    const header = document.createElement("div");
+    header.className = "msg-header";
+    const left = document.createElement("span");
+    left.textContent = (d.name || "Unknown")+" – "+(d.time ? new Date(d.time).toLocaleString() : "");
+    const right = document.createElement("span");
+    right.textContent = "ID: "+key;
+    header.appendChild(left);
+    header.appendChild(right);
+    wrap.appendChild(header);
+
+    const body = document.createElement("div");
+    body.textContent = d.message || "";
+    wrap.appendChild(body);
+
+    const controls = document.createElement("div");
+    controls.className = "msg-controls";
+
+    // Delete (move to deleted_messages)
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "Delete msg";
+    delBtn.onclick = () => {
+      if(confirm("Delete this message?")){
+        const msgCopy = Object.assign({}, d);
+        db.ref("deleted_messages/"+roomName+"/"+key).set(msgCopy);
+        db.ref("rooms/"+roomName+"/chats/"+key).remove();
+        logAdmin("delete_message", {room:roomName, id:key, name:d.name});
+      }
+    };
+    controls.appendChild(delBtn);
+
+    // Edit message
+    const editBtn = document.createElement("button");
+    editBtn.textContent = "Edit msg";
+    editBtn.onclick = () => {
+      const newMsg = prompt("New message text:", d.message || "");
+      if(newMsg !== null){
+        db.ref("rooms/"+roomName+"/chats/"+key+"/message").set(newMsg);
+        logAdmin("edit_message", {room:roomName, id:key, from:d.message, to:newMsg});
+      }
+    };
+    controls.appendChild(editBtn);
+
+    // Change name (this message)
+    const nameBtn = document.createElement("button");
+    nameBtn.textContent = "Change name";
+    nameBtn.onclick = () => {
+      const newName = prompt("New name for this message:", d.name || "");
+      if(newName !== null && newName.trim() !== ""){
+        db.ref("rooms/"+roomName+"/chats/"+key+"/name").set(newName.trim());
+        logAdmin("change_message_name", {room:roomName, id:key, from:d.name, to:newName.trim()});
+      }
+    };
+    controls.appendChild(nameBtn);
+
+    // +10 score
+    const plus10 = document.createElement("button");
+    plus10.textContent = "+10";
+    plus10.onclick = () => adjustScore(d.name, 10);
+    controls.appendChild(plus10);
+
+    // -10 score
+    const minus10 = document.createElement("button");
+    minus10.textContent = "-10";
+    minus10.onclick = () => adjustScore(d.name, -10);
+    controls.appendChild(minus10);
+
+    // Set score
+    const setScoreBtn = document.createElement("button");
+    setScoreBtn.textContent = "Set score";
+    setScoreBtn.onclick = () => {
+      const target = d.name;
+      if(!target){
+        alert("No name on this message.");
+        return;
+      }
+      const newScoreStr = prompt("Set new score for "+target+":");
+      if(newScoreStr === null) return;
+      const newScore = parseInt(newScoreStr,10);
+      if(isNaN(newScore)){
+        alert("Not a number.");
+        return;
+      }
+      db.ref("scores/"+target+"/score").set(newScore);
+      logAdmin("set_score", {user:target, score:newScore});
+    };
+    controls.appendChild(setScoreBtn);
+
+    // Freeze score
+    const freezeBtn = document.createElement("button");
+    freezeBtn.textContent = "Toggle freeze";
+    freezeBtn.onclick = () => {
+      const target = d.name;
+      if(!target){ alert("No name."); return; }
+      const ref = db.ref("scores/"+target+"/frozen");
+      ref.once("value", s=>{
+        const newVal = !s.val();
+        ref.set(newVal);
+        logAdmin("toggle_freeze", {user:target, frozen:newVal});
+        alert("Score freeze for "+target+": "+newVal);
+      });
+    };
+    controls.appendChild(freezeBtn);
+
+    // Shadowban
+    const shadowBtn = document.createElement("button");
+    shadowBtn.textContent = "Toggle shadowban";
+    shadowBtn.onclick = () => {
+      const target = d.name;
+      if(!target){ alert("No name."); return; }
+      const ref = db.ref("shadowbanned/"+target);
+      ref.once("value", s=>{
+        const newVal = !s.val();
+        ref.set(newVal);
+        logAdmin("toggle_shadowban", {user:target, shadowbanned:newVal});
+        alert("Shadowban for "+target+": "+newVal);
+      });
+    };
+    controls.appendChild(shadowBtn);
+
+    // Mute in this room
+    const muteBtn = document.createElement("button");
+    muteBtn.textContent = "Toggle mute (room)";
+    muteBtn.onclick = () => {
+      const target = d.name;
+      if(!target){ alert("No name."); return; }
+      const ref = db.ref("mutes/"+roomName+"/"+target);
+      ref.once("value", s=>{
+        const newVal = !s.val();
+        ref.set(newVal);
+        logAdmin("toggle_mute", {room:roomName, user:target, muted:newVal});
+        alert("Mute in "+roomName+" for "+target+": "+newVal);
+      });
+    };
+    controls.appendChild(muteBtn);
+
+    // User note
+    const noteBtn = document.createElement("button");
+    noteBtn.textContent = "User note";
+    noteBtn.onclick = () => {
+      const target = d.name;
+      if(!target){ alert("No name."); return; }
+      db.ref("user_notes/"+target).once("value", s=>{
+        const current = s.exists() ? s.val() : "";
+        const newNote = prompt("Note for "+target+":", current);
+        if(newNote !== null){
+          db.ref("user_notes/"+target).set(newNote);
+          logAdmin("set_user_note", {user:target, note:newNote});
+        }
+      });
+    };
+    controls.appendChild(noteBtn);
+
+    wrap.appendChild(controls);
+    messagesDiv.appendChild(wrap);
+  }
+
+  function adjustScore(user, delta){
+    if(!user){ alert("No name."); return; }
+    const ref = db.ref("scores/"+user+"/score");
+    ref.transaction(cur=>{
+      if(cur === null) cur = 30;
+      return cur + delta;
+    });
+    logAdmin("adjust_score", {user, delta});
+  }
+
+  // --- DELETE ROOM ---
+  deleteRoomBtn.onclick = () => {
+    if(!currentRoom){
+      alert("No room selected.");
+      return;
+    }
+    if(confirm("Delete entire room '"+currentRoom+"' and all its messages?")){
+      db.ref("rooms/"+currentRoom).remove();
+      db.ref("mutes/"+currentRoom).remove();
+      db.ref("room_categories/"+currentRoom).remove();
+      logAdmin("delete_room", {room:currentRoom});
+      currentRoom = null;
+      currentRoomDiv.textContent = "None";
+      messagesDiv.innerHTML = "";
+      deletedList.innerHTML = "";
+      loadRooms();
+    }
+  };
+
+  // --- LOCK / UNLOCK ROOM ---
+  lockRoomBtn.onclick = () => {
+    if(!currentRoom){
+      alert("No room selected.");
+      return;
+    }
+    const ref = db.ref("rooms/"+currentRoom+"/locked");
+    ref.once("value", s=>{
+      const newVal = !s.val();
+      ref.set(newVal);
+      logAdmin("toggle_room_lock", {room:currentRoom, locked:newVal});
+      alert("Room "+currentRoom+" locked: "+newVal);
+    });
+  };
+
+  // --- ROOM CATEGORY ---
+  saveRoomCategoryBtn.onclick = () => {
+    if(!currentRoom){
+      alert("No room selected.");
+      return;
+    }
+    const cat = roomCategoryInput.value.trim();
+    db.ref("room_categories/"+currentRoom).set(cat || null);
+    logAdmin("set_room_category", {room:currentRoom, category:cat});
+    alert("Category saved.");
+  };
+
+  // --- BROADCAST ---
+  broadcastBtn.onclick = () => {
+    const msg = broadcastText.value.trim();
+    if(!msg){ alert("Enter a message."); return; }
+    db.ref("rooms").once("value", snap=>{
+      if(!snap.exists()){ alert("No rooms."); return; }
+      const now = Date.now();
+      snap.forEach(r=>{
+        const roomName = r.key;
+        db.ref("rooms/"+roomName+"/chats").push({
+          name:"SYSTEM",
+          message:msg,
+          time:now
+        });
+      });
+      logAdmin("broadcast", {message:msg});
+      alert("Broadcast sent.");
+      broadcastText.value = "";
+    });
+  };
+
+  // --- IMPERSONATE SEND ---
+  impersonateSend.onclick = () => {
+    const name = impersonateName.value.trim();
+    const msg = impersonateMessage.value.trim();
+    if(!name || !msg){
+      alert("Enter name and message.");
+      return;
+    }
+    if(!currentRoom){
+      alert("Select a room first.");
+      return;
+    }
+    db.ref("rooms/"+currentRoom+"/chats").push({
+      name,
+      message:msg,
+      time:Date.now()
+    });
+    logAdmin("impersonate_send", {room:currentRoom, as:name, message:msg});
+    impersonateMessage.value = "";
+  };
+
+  // --- PRESENCE (VIEW ONLY) ---
+  function loadPresence(){
+    db.ref("presence").once("value", snap=>{
+      presenceList.innerHTML = "";
+      if(!snap.exists()){
+        presenceList.textContent = "No presence data.";
+        return;
+      }
+      const now = Date.now();
+      snap.forEach(c=>{
+        const user = c.key;
+        const t = c.val();
+        const age = Math.floor((now - t)/1000);
+        const div = document.createElement("div");
+        div.textContent = user+" – "+age+"s ago";
+        presenceList.appendChild(div);
+      });
+    });
+  }
+
+  // --- DELETED MESSAGES ---
+  loadDeletedBtn.onclick = () => {
+    if(!currentRoom){
+      alert("Select a room first.");
+      return;
+    }
+    deletedList.innerHTML = "Loading deleted messages...";
+    db.ref("deleted_messages/"+currentRoom).once("value", snap=>{
+      deletedList.innerHTML = "";
+      if(!snap.exists()){
+        deletedList.textContent = "No deleted messages.";
+        return;
+      }
+      snap.forEach(c=>{
+        const d = c.val();
+        const div = document.createElement("div");
+        div.textContent = (d.name||"Unknown")+": "+(d.message||"")+" ("+(d.time?new Date(d.time).toLocaleString():"")+")";
+        deletedList.appendChild(div);
+      });
+    });
+  };
+</script>
+
+</body>
+</html>
